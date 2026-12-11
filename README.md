@@ -1,4 +1,4 @@
-# Snowfall
+# Snowfall Screensaver
 
 A native snowfall screensaver for [Omarchy](https://omarchy.org): one
 full-screen layer-shell overlay per display, drawn with Qt Quick particles
