@@ -1,0 +1,9 @@
+.DS_Store
+__pycache__/
+*.pyc
+
+# Intermediates written by tools/generate-flakes.py
+.*.svg
+.*-hi.png
+.*-sharp.png
+.*-glow.png

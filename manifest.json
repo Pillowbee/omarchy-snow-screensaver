@@ -1,0 +1,16 @@
+{
+  "schemaVersion": 1,
+  "id": "io.github.pillowbee.snowfall",
+  "name": "Snowfall",
+  "version": "1.0.0",
+  "author": "Pillowbee",
+  "license": "MIT",
+  "description": "A native snowfall screensaver overlay for Omarchy, on every display",
+  "kinds": [
+    "overlay"
+  ],
+  "keepLoaded": true,
+  "entryPoints": {
+    "overlay": "Snowfall.qml"
+  }
+}

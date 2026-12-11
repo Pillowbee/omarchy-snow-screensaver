@@ -1,0 +1,53 @@
+#!/bin/bash
+
+# Managed by omarchy-snow-screensaver — remove it with that plugin's uninstall
+# script.
+#
+# omarchy:summary=Choose the Snowfall screensaver background image
+# omarchy:group=appearance
+# omarchy:name=snowfall-background
+# omarchy:args=[--set <image>|--reset]
+# omarchy:examples=omarchy snowfall-background | omarchy snowfall-background --reset
+
+set -euo pipefail
+
+config="$HOME/.config/omarchy/snowfall-background"
+mkdir -p "$(dirname "$config")"
+
+notify() { omarchy-notification-send -g 󰸉 "$1" >/dev/null 2>&1 || true; }
+
+case "${1:-}" in
+  --reset|reset)
+    rm -f "$config"
+    notify "Snowfall background reset to the theme gradient"
+    ;;
+  --set)
+    if [[ -z ${2:-} || ! -f ${2:-} ]]; then
+      echo "Usage: omarchy-snowfall-background --set <image>" >&2
+      exit 2
+    fi
+    printf '%s\n' "$2" > "$config"
+    notify "Snowfall background set"
+    ;;
+  -h|--help)
+    echo "Usage: omarchy-snowfall-background [--set <image>|--reset]"
+    ;;
+  "")
+    set +e
+    image=$(omarchy-file-select --title "Snowfall background" --extensions "png jpg jpeg webp")
+    status=$?
+    set -e
+    case $status in
+      0) ;;
+      1) exit 0 ;;
+      *) echo "File chooser failed" >&2; exit 2 ;;
+    esac
+    [[ -n $image ]] || exit 0
+    printf '%s\n' "$image" > "$config"
+    notify "Snowfall background set"
+    ;;
+  *)
+    echo "Usage: omarchy-snowfall-background [--set <image>|--reset]" >&2
+    exit 2
+    ;;
+esac

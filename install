@@ -1,0 +1,136 @@
+#!/bin/bash
+
+# Install the Snowfall screensaver extras: the omarchy-launch-screensaver
+# wrapper, the background picker, the menu rows, and the plugin itself.
+#
+# Run this from the installed plugin folder:
+#   ~/.config/omarchy/plugins/io.github.pillowbee.snowfall/install
+#
+# It never uses sudo and never overwrites a file it does not own: anything else
+# at a target path is backed up to
+# ~/.local/state/omarchy-snow-screensaver/backup first.
+
+set -euo pipefail
+
+plugin_id="io.github.pillowbee.snowfall"
+repo_url="https://github.com/Pillowbee/omarchy-snow-screensaver.git"
+
+script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
+installed_dir="$HOME/.config/omarchy/plugins/$plugin_id"
+state_dir="${XDG_STATE_HOME:-$HOME/.local/state}/omarchy-snow-screensaver"
+backup_dir="$state_dir/backup"
+bin_dir="$HOME/.local/bin"
+menu_file="$HOME/.config/omarchy/extensions/omarchy-menu.jsonc"
+
+say() { printf '%s\n' "$*"; }
+fail() {
+  printf 'install: %s\n' "$*" >&2
+  exit 1
+}
+
+if [[ ${1:-} == -h || ${1:-} == --help ]]; then
+  sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'
+  exit 0
+fi
+
+for dependency in jq python3 omarchy omarchy-shell; do
+  command -v "$dependency" >/dev/null 2>&1 || fail "missing dependency: $dependency"
+done
+
+[[ -f "$script_dir/manifest.json" ]] || fail "manifest.json not found next to this script"
+
+if [[ $script_dir != "$installed_dir" ]]; then
+  cat >&2 <<EOF
+install: this script must run from the installed plugin folder.
+
+Install the plugin first:
+  omarchy plugin add $repo_url --enable
+
+Then run:
+  $installed_dir/install
+EOF
+  exit 1
+fi
+
+if ! omarchy plugin validate "$installed_dir" >/dev/null; then
+  fail "omarchy plugin validate rejected $installed_dir"
+fi
+
+mkdir -p "$bin_dir" "$backup_dir"
+
+# A file is ours when it carries the marker. Old Snowfall files from before the
+# marker existed are also ours, so they are replaced instead of backed up.
+managed() {
+  local path="$1" legacy="$2"
+  [[ -f $path ]] || return 1
+  grep -q 'Managed by omarchy-snow-screensaver' "$path" 2>/dev/null && return 0
+  grep -q "$legacy" "$path" 2>/dev/null
+}
+
+install_managed() {
+  local source="$1" target="$2" legacy="$3"
+
+  if [[ -e $target || -L $target ]] && ! managed "$target" "$legacy"; then
+    cp -a -- "$target" "$backup_dir/$(basename -- "$target")"
+    say "Backed up $target to $backup_dir/$(basename -- "$target")"
+    rm -f -- "$target"
+  fi
+
+  install -m 0755 -- "$source" "$target"
+  say "Installed $target"
+}
+
+install_managed \
+  "$script_dir/extras/omarchy-launch-screensaver" \
+  "$bin_dir/omarchy-launch-screensaver" \
+  "yan.snowfall"
+
+install_managed \
+  "$script_dir/bin/omarchy-snowfall-background" \
+  "$bin_dir/omarchy-snowfall-background" \
+  "snowfall-background"
+
+mkdir -p "$(dirname -- "$menu_file")"
+
+if [[ -f $menu_file && ! -e "$backup_dir/omarchy-menu.jsonc" ]]; then
+  cp -a -- "$menu_file" "$backup_dir/omarchy-menu.jsonc"
+fi
+python3 "$script_dir/tools/menu-entry.py" add "$menu_file"
+
+# The plugin was installed by omarchy plugin add; rescan makes the just-written
+# manifest visible, then enable puts it in shell.json.
+rescan() { omarchy-shell shell rescanPlugins >/dev/null 2>&1 || true; }
+enabled() {
+  omarchy plugin list --json 2>/dev/null |
+    jq -e --arg id "$plugin_id" 'any(.[]; .id == $id and .enabled == true)' >/dev/null 2>&1
+}
+
+if [[ -n ${OMARCHY_SKIP_ENABLE:-} ]]; then
+  say "Skipped enabling the plugin (OMARCHY_SKIP_ENABLE is set)"
+elif enabled; then
+  say "Plugin $plugin_id is already enabled"
+else
+  rescan
+  for _ in $(seq 1 40); do
+    enabled && break
+    sleep 0.05
+  done
+  if enabled || omarchy plugin enable "$plugin_id" >/dev/null 2>&1; then
+    say "Enabled $plugin_id"
+  else
+    say "Could not enable $plugin_id automatically; run: omarchy plugin enable $plugin_id"
+  fi
+fi
+
+cat <<EOF
+
+Snowfall is installed.
+
+  omarchy-launch-screensaver force    show it now
+  omarchy plugin disable $plugin_id
+                                      fall back to the built-in screensaver
+  $installed_dir/uninstall
+                                      remove the wrapper, picker, and menu rows
+
+The idle timeout is the usual one: shell.json → idle.screensaver.
+EOF

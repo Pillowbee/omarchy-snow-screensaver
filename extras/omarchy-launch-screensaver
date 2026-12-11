@@ -1,0 +1,64 @@
+#!/bin/bash
+
+# Managed by omarchy-snow-screensaver — remove it with that plugin's uninstall
+# script.
+#
+# Wrapper for the packaged omarchy-launch-screensaver. It summons the
+# io.github.pillowbee.snowfall overlay (one full-screen layer-shell panel per
+# display) and falls back to the built-in screensaver when the overlay is
+# disabled or the shell cannot summon it.
+#
+#   omarchy-launch-screensaver              follow the idle service's cycle when
+#                                           it is running; otherwise stay until
+#                                           input
+#   omarchy-launch-screensaver force        stay until input, even inside a
+#                                           cycle
+#   omarchy-launch-screensaver --builtin [args...]
+#                                           run the built-in screensaver
+#   any other arguments                     passed to the built-in screensaver
+#
+# This file lives in ~/.local/bin, which comes before the packaged launcher in
+# PATH, so both the idle service and the System → Screensaver menu reach it.
+
+set -u
+
+plugin_id="io.github.pillowbee.snowfall"
+builtin="${OMARCHY_PATH:-/usr/share/omarchy}/bin/omarchy-launch-screensaver"
+
+builtin_args=()
+use_builtin=false
+force=false
+
+for arg in "$@"; do
+  case "$arg" in
+    force | --force) force=true ;;
+    --builtin) use_builtin=true ;;
+    *) builtin_args+=("$arg") ;;
+  esac
+done
+
+if $use_builtin || (( ${#builtin_args[@]} > 0 )); then
+  exec "$builtin" "${builtin_args[@]}"
+fi
+
+# The idle service marks screensaverStartedThisCycle before it runs this
+# command, so a true answer means the snow may follow that cycle and end when
+# the user is back. Anything else (a terminal, a keybind, the menu) is a manual
+# run that stays until input.
+idle=false
+if ! $force; then
+  status=$(omarchy-shell idle status 2>/dev/null) || status=""
+  if [[ -n $status ]] &&
+    jq -e '.inIdleCycle == true and .screensaverStarted == true' >/dev/null 2>&1 <<<"$status"; then
+    idle=true
+  fi
+fi
+
+payload='{"idle":false}'
+$idle && payload='{"idle":true}'
+
+result=$(omarchy-shell shell summon "$plugin_id" "$payload" 2>/dev/null) || result=""
+
+if [[ $result != "ok" ]]; then
+  exec "$builtin"
+fi
