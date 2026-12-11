@@ -47,8 +47,8 @@ The second command installs the small pieces that live outside a plugin folder:
 - Three rows under **Appearance → Snowfall Background** in the Omarchy menu.
 
 Anything already at those paths that Snowfall does not own is backed up to
-`~/.local/state/omarchy-snow-screensaver/backup` first. The installer never uses
-`sudo`.
+`~/.local/state/omarchy-snow-screensaver/backup` first. The installer runs
+entirely as your user and requires no administrator privileges.
 
 Enable or disable the plugin at any time with:
 

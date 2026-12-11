@@ -6,8 +6,8 @@
 # Run this from the installed plugin folder:
 #   ~/.config/omarchy/plugins/io.github.pillowbee.snowfall/install
 #
-# It never uses sudo and never overwrites a file it does not own: anything else
-# at a target path is backed up to
+# It runs entirely as your user and never overwrites a file it does not own:
+# anything else at a target path is backed up to
 # ~/.local/state/omarchy-snow-screensaver/backup first.
 
 set -euo pipefail
