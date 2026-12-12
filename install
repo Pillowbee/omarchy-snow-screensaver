@@ -8,12 +8,15 @@
 #
 # It runs entirely as your user and never overwrites a file it does not own:
 # anything else at a target path is backed up to
-# ~/.local/state/omarchy-snow-screensaver/backup first.
+# ~/.local/state/omarchy-snow-screensaver/backup first. Every file write goes
+# through a temporary file in the same directory followed by a rename, so an
+# interrupted run cannot leave a target missing or half written.
 
 set -euo pipefail
 
 plugin_id="io.github.pillowbee.snowfall"
 repo_url="https://github.com/Pillowbee/omarchy-snow-screensaver.git"
+sentinel="# snowfall-managed: $plugin_id"
 
 script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 installed_dir="$HOME/.config/omarchy/plugins/$plugin_id"
@@ -22,6 +25,14 @@ backup_dir="$state_dir/backup"
 bin_dir="$HOME/.local/bin"
 menu_file="$HOME/.config/omarchy/extensions/omarchy-menu.jsonc"
 
+tmp_path=""
+cleanup() {
+  if [[ -n $tmp_path ]]; then
+    rm -f -- "$tmp_path"
+  fi
+}
+trap cleanup EXIT
+
 say() { printf '%s\n' "$*"; }
 fail() {
   printf 'install: %s\n' "$*" >&2
@@ -29,7 +40,15 @@ fail() {
 }
 
 if [[ ${1:-} == -h || ${1:-} == --help ]]; then
-  sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'
+  cat <<'USAGE'
+Usage: install
+
+Install Snowfall from the plugin's installed folder
+(~/.config/omarchy/plugins/io.github.pillowbee.snowfall).
+
+It adds the omarchy-launch-screensaver wrapper, the background picker, and the
+Appearance menu rows, backs up anything it replaces, and enables the plugin.
+USAGE
   exit 0
 fi
 
@@ -58,42 +77,78 @@ fi
 
 mkdir -p "$bin_dir" "$backup_dir"
 
-# A file is ours when it carries the marker. Old Snowfall files from before the
-# marker existed are also ours, so they are replaced instead of backed up.
-managed() {
-  local path="$1" legacy="$2"
-  [[ -f $path ]] || return 1
-  grep -q 'Managed by omarchy-snow-screensaver' "$path" 2>/dev/null && return 0
-  grep -q "$legacy" "$path" 2>/dev/null
+# Ownership is an exact marker line in the first few lines of a regular file,
+# never a substring anywhere in it: a custom launcher that merely mentions
+# Snowfall must be backed up, not overwritten as ours. The second marker is the
+# exact header line written by the unpublished 1.0.0 wrapper.
+legacy_sentinel="# Managed by omarchy-snow-screensaver — remove it with that plugin's uninstall"
+is_managed() {
+  local path="$1"
+  local header
+  [[ -f $path && ! -L $path ]] || return 1
+  header=$(head -n 5 -- "$path" 2>/dev/null) || return 1
+  grep -Fxq -- "$sentinel" <<<"$header" && return 0
+  grep -Fxq -- "$legacy_sentinel" <<<"$header"
+}
+
+atomic_backup() {
+  local target="$1" backup="$2" dir
+  dir=$(dirname -- "$backup")
+  mkdir -p -- "$dir"
+  tmp_path=$(mktemp -- "$dir/.snowfall-backup.XXXXXX")
+  cp -a -- "$target" "$tmp_path"
+  mv -f -- "$tmp_path" "$backup"
+  tmp_path=""
+}
+
+atomic_install() {
+  local source="$1" target="$2" dir
+  dir=$(dirname -- "$target")
+  tmp_path=$(mktemp -- "$dir/.snowfall-install.XXXXXX")
+  install -m 0755 -- "$source" "$tmp_path"
+  mv -f -- "$tmp_path" "$target"
+  tmp_path=""
+}
+
+atomic_restore() {
+  local source="$1" target="$2" dir
+  dir=$(dirname -- "$target")
+  tmp_path=$(mktemp -- "$dir/.snowfall-restore.XXXXXX")
+  cp -a -- "$source" "$tmp_path"
+  mv -f -- "$tmp_path" "$target"
+  tmp_path=""
 }
 
 install_managed() {
-  local source="$1" target="$2" legacy="$3"
+  local source="$1" target="$2"
+  local backup="$backup_dir/$(basename -- "$target")"
 
-  if [[ -e $target || -L $target ]] && ! managed "$target" "$legacy"; then
-    cp -a -- "$target" "$backup_dir/$(basename -- "$target")"
-    say "Backed up $target to $backup_dir/$(basename -- "$target")"
-    rm -f -- "$target"
+  [[ ! -d $target ]] || fail "$target is a directory; refusing to replace it"
+
+  if [[ -e $target || -L $target ]] && ! is_managed "$target"; then
+    if [[ -e $backup || -L $backup ]]; then
+      fail "refusing to replace $target: a backup already exists at $backup; move the current file aside and rerun"
+    fi
+    atomic_backup "$target" "$backup"
+    say "Backed up $target to $backup"
   fi
 
-  install -m 0755 -- "$source" "$target"
+  atomic_install "$source" "$target"
   say "Installed $target"
 }
 
 install_managed \
   "$script_dir/extras/omarchy-launch-screensaver" \
-  "$bin_dir/omarchy-launch-screensaver" \
-  "yan.snowfall"
+  "$bin_dir/omarchy-launch-screensaver"
 
 install_managed \
   "$script_dir/bin/omarchy-snowfall-background" \
-  "$bin_dir/omarchy-snowfall-background" \
-  "snowfall-background"
+  "$bin_dir/omarchy-snowfall-background"
 
 mkdir -p "$(dirname -- "$menu_file")"
 
 if [[ -f $menu_file && ! -e "$backup_dir/omarchy-menu.jsonc" ]]; then
-  cp -a -- "$menu_file" "$backup_dir/omarchy-menu.jsonc"
+  atomic_backup "$menu_file" "$backup_dir/omarchy-menu.jsonc"
 fi
 python3 "$script_dir/tools/menu-entry.py" add "$menu_file"
 

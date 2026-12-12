@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "io.github.pillowbee.snowfall",
   "name": "Snowfall Screensaver",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "author": "Pillowbee",
   "license": "MIT",
   "description": "A native snowfall screensaver overlay for Omarchy, on every display",

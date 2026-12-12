@@ -6,13 +6,21 @@ user owns it, so this tool edits the text in place instead of re-serializing
 it. It only ever touches its own marker line and the three rows whose ids start
 with ``appearance.snowfall-background``.
 
+Every write goes to a temporary file in the same directory, is validated as
+JSONC, and is renamed over the original. A failed or interrupted run therefore
+leaves the existing menu untouched instead of truncating it.
+
 Usage:
     menu-entry.py add    ~/.config/omarchy/extensions/omarchy-menu.jsonc
     menu-entry.py remove ~/.config/omarchy/extensions/omarchy-menu.jsonc
 """
 
+import json
+import os
 import re
+import stat
 import sys
+import tempfile
 from pathlib import Path
 
 MARKER = "// Snowfall screensaver background (managed by omarchy-snow-screensaver)"
@@ -72,7 +80,54 @@ def last_significant_before(text, limit):
     return last
 
 
+def strip_jsonc(text):
+    """Mirror the shell menu parser: line comments and trailing commas."""
+    stripped = re.sub(r"^\s*//[^\n]*(\n|$)", "", text, flags=re.M)
+    return re.sub(r",(\s*[}\]])", r"\1", stripped)
+
+
+def validate_jsonc(text):
+    json.loads(strip_jsonc(text))
+
+
+def write_atomic(path, text):
+    """Write text beside path, fsync, and rename it over path atomically."""
+    target = Path(os.path.realpath(path))
+    target.parent.mkdir(parents=True, exist_ok=True)
+    fd, temporary = tempfile.mkstemp(prefix=".omarchy-menu.", dir=str(target.parent))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="") as handle:
+            handle.write(text)
+            handle.flush()
+            os.fsync(handle.fileno())
+        if target.exists():
+            os.chmod(temporary, stat.S_IMODE(target.stat().st_mode))
+        else:
+            os.chmod(temporary, 0o644)
+        os.replace(temporary, target)
+    except BaseException:
+        try:
+            os.unlink(temporary)
+        except FileNotFoundError:
+            pass
+        raise
+
+
+def save(path, text):
+    try:
+        validate_jsonc(text)
+        write_atomic(path, text)
+    except (json.JSONDecodeError, OSError, UnicodeError) as error:
+        print(f"menu-entry: refusing to write {path}: {error}", file=sys.stderr)
+        return False
+    return True
+
+
 def add(path):
+    if path.exists() and not path.is_file():
+        print(f"menu-entry: {path} is not a regular file", file=sys.stderr)
+        return 1
+
     text = path.read_text() if path.exists() else ""
     original = text
 
@@ -82,8 +137,8 @@ def add(path):
     )
 
     if ROW_ID in text:
-        if text != original:
-            path.write_text(text)
+        if text != original and not save(path, text):
+            return 1
         print(f"menu-entry: Snowfall rows already present in {path}")
         return 0
 
@@ -110,7 +165,8 @@ def add(path):
         prefix = text[:close].rstrip()
 
     text = f"{prefix}\n  {MARKER}\n{ROWS}\n{text[close:]}"
-    path.write_text(text)
+    if not save(path, text):
+        return 1
     print(f"menu-entry: added Snowfall Background to {path}")
     return 0
 
@@ -118,6 +174,9 @@ def add(path):
 def remove(path):
     if not path.exists():
         return 0
+    if not path.is_file():
+        print(f"menu-entry: {path} is not a regular file", file=sys.stderr)
+        return 1
 
     text = path.read_text()
     if ROW_ID not in text and MARKER not in text and LEGACY_MARKER not in text:
@@ -139,7 +198,8 @@ def remove(path):
 
     cleaned = re.sub(r"\n[ \t]*\n([ \t]*})", r"\n\1", cleaned)
 
-    path.write_text(cleaned)
+    if not save(path, cleaned):
+        return 1
     print(f"menu-entry: removed Snowfall Background from {path}")
     return 0
 
@@ -149,7 +209,11 @@ def main():
         print(__doc__.strip(), file=sys.stderr)
         return 2
     path = Path(sys.argv[2]).expanduser()
-    return add(path) if sys.argv[1] == "add" else remove(path)
+    try:
+        return add(path) if sys.argv[1] == "add" else remove(path)
+    except OSError as error:
+        print(f"menu-entry: {error}", file=sys.stderr)
+        return 1
 
 
 if __name__ == "__main__":

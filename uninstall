@@ -10,11 +10,15 @@
 # Then remove the plugin itself with:
 #   omarchy plugin remove io.github.pillowbee.snowfall --yes
 #
-# Pass --purge to also delete the chosen background path.
+# Pass --purge to also delete the chosen background path. Restoration writes a
+# complete temporary file and renames it into place, so the launcher is never
+# missing between steps.
 
 set -euo pipefail
 
 plugin_id="io.github.pillowbee.snowfall"
+sentinel="# snowfall-managed: $plugin_id"
+
 script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 state_dir="${XDG_STATE_HOME:-$HOME/.local/state}/omarchy-snow-screensaver"
 backup_dir="$state_dir/backup"
@@ -22,12 +26,27 @@ bin_dir="$HOME/.local/bin"
 menu_file="$HOME/.config/omarchy/extensions/omarchy-menu.jsonc"
 config_file="$HOME/.config/omarchy/snowfall-background"
 
+tmp_path=""
+cleanup() {
+  if [[ -n $tmp_path ]]; then
+    rm -f -- "$tmp_path"
+  fi
+}
+trap cleanup EXIT
+
 purge=false
 for arg in "$@"; do
   case "$arg" in
     --purge) purge=true ;;
     -h | --help)
-      sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//'
+      cat <<'USAGE'
+Usage: uninstall [--purge]
+
+Remove the launcher wrapper, the background picker, and the Appearance menu
+rows, restore anything install backed up, and disable the plugin.
+
+Pass --purge to also delete the chosen background path and the state directory.
+USAGE
       exit 0
       ;;
     *) printf 'uninstall: unknown option: %s\n' "$arg" >&2; exit 2 ;;
@@ -46,37 +65,53 @@ for dependency in jq omarchy; do
   command -v "$dependency" >/dev/null 2>&1 || fail "missing dependency: $dependency"
 done
 
-managed() {
-  local path="$1" legacy="$2"
-  [[ -f $path ]] || return 1
-  grep -q 'Managed by omarchy-snow-screensaver' "$path" 2>/dev/null && return 0
-  grep -q "$legacy" "$path" 2>/dev/null
+# Same exact marker check as install, so a file that only mentions Snowfall is
+# left untouched. The second marker is the exact header line written by the
+# unpublished 1.0.0 wrapper.
+legacy_sentinel="# Managed by omarchy-snow-screensaver — remove it with that plugin's uninstall"
+is_managed() {
+  local path="$1"
+  local header
+  [[ -f $path && ! -L $path ]] || return 1
+  header=$(head -n 5 -- "$path" 2>/dev/null) || return 1
+  grep -Fxq -- "$sentinel" <<<"$header" && return 0
+  grep -Fxq -- "$legacy_sentinel" <<<"$header"
+}
+
+atomic_restore() {
+  local source="$1" target="$2" dir
+  dir=$(dirname -- "$target")
+  tmp_path=$(mktemp -- "$dir/.snowfall-restore.XXXXXX")
+  cp -a -- "$source" "$tmp_path"
+  mv -f -- "$tmp_path" "$target"
+  tmp_path=""
 }
 
 remove_managed() {
-  local target="$1" legacy="$2" backup="$backup_dir/$(basename -- "$1")"
+  local target="$1"
+  local backup="$backup_dir/$(basename -- "$target")"
 
   if [[ ! -e $target && ! -L $target ]]; then
     say "$target is not installed"
     return 0
   fi
 
-  if ! managed "$target" "$legacy"; then
+  if ! is_managed "$target"; then
     say "Left $target alone: it is not managed by Snowfall"
     return 0
   fi
 
-  rm -f -- "$target"
   if [[ -e $backup || -L $backup ]]; then
-    cp -a -- "$backup" "$target"
+    atomic_restore "$backup" "$target"
     say "Restored $target from backup"
   else
+    rm -f -- "$target"
     say "Removed $target"
   fi
 }
 
-remove_managed "$bin_dir/omarchy-launch-screensaver" "io.github.pillowbee.snowfall"
-remove_managed "$bin_dir/omarchy-snowfall-background" "snowfall-background"
+remove_managed "$bin_dir/omarchy-launch-screensaver"
+remove_managed "$bin_dir/omarchy-snowfall-background"
 
 if command -v python3 >/dev/null 2>&1; then
   python3 "$script_dir/tools/menu-entry.py" remove "$menu_file"
